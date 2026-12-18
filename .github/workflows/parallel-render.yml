@@ -1,0 +1,99 @@
+name: Parallel 3D Video Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      composition:
+        description: Video Format
+        required: true
+        default: Short9x16
+        type: choice
+        options:
+          - Short9x16
+          - Long16x9
+      total_frames:
+        description: Total Frames (3600 = 60s @ 60fps | 72000 = 20m @ 60fps)
+        required: true
+        default: "3600"
+        type: string
+      workers:
+        description: Parallel Cloud Workers
+        required: true
+        default: "12"
+        type: choice
+        options:
+          - "6"
+          - "10"
+          - "12"
+          - "16"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        run: |
+          MATRIX=$(python3 -c "import json; print(json.dumps(list(range(int('${{ inputs.workers }}')))))")
+          echo "matrix=$MATRIX" >> $GITHUB_OUTPUT
+
+  render-chunks:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - name: Install dependencies
+        working-directory: studio
+        run: npm ci
+      - name: Render assigned frame range
+        working-directory: studio
+        run: |
+          python3 -c "
+          import os, subprocess
+          total = int('${{ inputs.total_frames }}')
+          workers = int('${{ inputs.workers }}')
+          w = int('${{ matrix.worker }}')
+          chunk = (total + workers - 1) // workers
+          start = w * chunk
+          end = min((w + 1) * chunk - 1, total - 1)
+          os.makedirs('chunks', exist_ok=True)
+          out_file = f'chunks/part_{w:03d}.mp4'
+          if start <= end:
+              cmd = ['npx', 'remotion', 'render', '${{ inputs.composition }}', out_file, f'--frames={start}-{end}', '--gl=swangle']
+              print('Running:', ' '.join(cmd))
+              subprocess.run(cmd, check=True)
+          "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunk-${{ matrix.worker }}
+          path: studio/chunks/part_*.mp4
+          if-no-files-found: ignore
+
+  stitch-video:
+    needs: render-chunks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-chunks
+          pattern: chunk-*
+          merge-multiple: true
+      - name: Combine chunks with FFmpeg
+        run: |
+          ls -1 all-chunks/part_*.mp4 | sort | sed "s/^/file '/;s/$/'/" > list.txt
+          ffmpeg -f concat -safe 0 -i list.txt -c copy final-3d-video.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-3d-video
+          path: final-3d-video.mp4
