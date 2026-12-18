@@ -1,4 +1,4 @@
-name: Auto Stitch Clips
+name: Auto Stitch Clips to Script
 
 on:
   workflow_dispatch:
@@ -10,10 +10,48 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Stitch clips in alphabetical order
+      - name: Trim and stitch clips using plain SRT timestamps
         run: |
-          ls -1 clips/*.mp4 | sort | sed "s/^/file '/;s/$/'/" > list.txt
-          ffmpeg -f concat -safe 0 -i list.txt -c copy final-stitched-video.mp4
+          python3 - << 'PY'
+          import glob, re, subprocess, os
+
+          clips = sorted(glob.glob("clips/*.mp4"))
+          if not clips:
+              raise SystemExit("No .mp4 files found in clips/")
+
+          srt_path = "clips/script.srt"
+          durations = []
+
+          if os.path.exists(srt_path):
+              text = open(srt_path, encoding="utf-8").read()
+              blocks = re.findall(
+                  r"(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2}),(\d{3})",
+                  text,
+              )
+              for b in blocks:
+                  start = int(b[0])*3600 + int(b[1])*60 + int(b[2]) + int(b[3])/1000
+                  end = int(b[4])*3600 + int(b[5])*60 + int(b[6]) + int(b[7])/1000
+                  durations.append(max(0.5, round(end - start, 3)))
+
+          os.makedirs("trimmed", exist_ok=True)
+          with open("list.txt", "w") as f:
+              for idx, clip in enumerate(clips):
+                  out = f"trimmed/part_{idx:03d}.mp4"
+                  if idx < len(durations):
+                      dur = min(durations[idx], 5.0)
+                      subprocess.run(
+                          ["ffmpeg", "-y", "-i", clip, "-t", str(dur), "-c", "copy", out],
+                          check=True,
+                      )
+                  else:
+                      subprocess.run(["cp", clip, out], check=True)
+                  f.write(f"file '{out}'\n")
+
+          subprocess.run(
+              ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "final-stitched-video.mp4"],
+              check=True,
+          )
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: final-stitched-video
