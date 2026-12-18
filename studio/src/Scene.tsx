@@ -1,60 +1,32 @@
-import { ThreeCanvas } from "@remotion/three";
-import { zColor } from "@remotion/zod-types";
-import React, { useMemo } from "react";
-import { AbsoluteFill, useVideoConfig } from "remotion";
-import { z } from "zod";
-import { MediabunnyMetadata } from "./helpers/get-media-metadata";
-import { getPhoneLayout } from "./helpers/layout";
-import { Phone } from "./Phone";
+import { ThreeCanvas } from '@remotion/three';
+import { useCurrentFrame, useVideoConfig, interpolate, AbsoluteFill } from 'remotion';
 
-const container: React.CSSProperties = {
-  backgroundColor: "white",
-};
+export const Scene: React.FC = () => {
+  const frame = useCurrentFrame();
+  const { width, height, fps } = useVideoConfig();
+  const t = frame / fps;
 
-export const myCompSchema = z.object({
-  phoneColor: zColor(),
-  deviceType: z.enum(["phone", "tablet"]),
-});
-
-type MyCompSchemaType = z.infer<typeof myCompSchema>;
-
-export const Scene: React.FC<
-  {
-    readonly baseScale: number;
-    mediaMetadata: MediabunnyMetadata | null;
-    videoSrc: string | null;
-  } & MyCompSchemaType
-> = ({ baseScale, phoneColor, mediaMetadata, videoSrc }) => {
-  const { width, height } = useVideoConfig();
-
-  if (!mediaMetadata) {
-    throw new Error("Media metadata is not available");
-  }
-  if (!videoSrc) {
-    throw new Error("Video source is not available");
-  }
-
-  const aspectRatio = useMemo(
-    () => mediaMetadata.dimensions.width / mediaMetadata.dimensions.height,
-    [mediaMetadata.dimensions.width, mediaMetadata.dimensions.height],
-  );
-
-  const layout = useMemo(
-    () => getPhoneLayout(aspectRatio, baseScale),
-    [aspectRatio, baseScale],
-  );
+  const rotY = t * 1.4;
+  const rotX = Math.sin(t * 1.2) * 0.5;
+  const scale = interpolate(Math.sin(t * 2), [-1, 1], [0.85, 1.25]);
+  const camZ = interpolate(frame, [0, 3600], [5.5, 3.2], { extrapolateRight: 'clamp' });
 
   return (
-    <AbsoluteFill style={container}>
-      <ThreeCanvas linear width={width} height={height}>
-        <ambientLight intensity={1.5} color={0xffffff} />
-        <pointLight position={[10, 10, 0]} />
-        <Phone
-          phoneColor={phoneColor}
-          phoneLayout={layout}
-          mediaMetadata={mediaMetadata}
-          videoSrc={videoSrc}
-        />
+    <AbsoluteFill style={{ backgroundColor: '#070913' }}>
+      <ThreeCanvas width={width} height={height} camera={{ position: [0, 0, camZ], fov: 45 }}>
+        <ambientLight intensity={0.6} />
+        <directionalLight position={[5, 8, 5]} intensity={2.5} color="#38bdf8" />
+        <pointLight position={[-5, -4, 4]} intensity={2} color="#f43f5e" />
+
+        <mesh rotation={[rotX, rotY, 0]} scale={[scale, scale, scale]}>
+          <torusKnotGeometry args={[1, 0.32, 160, 24]} />
+          <meshStandardMaterial color="#e2e8f0" metalness={0.85} roughness={0.15} />
+        </mesh>
+
+        <mesh rotation={[-rotX * 0.6, -rotY * 0.8, 0.4]}>
+          <icosahedronGeometry args={[2.1, 1]} />
+          <meshStandardMaterial color="#38bdf8" wireframe />
+        </mesh>
       </ThreeCanvas>
     </AbsoluteFill>
   );
