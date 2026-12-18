@@ -1,0 +1,20 @@
+name: Auto Stitch Clips
+
+on:
+  workflow_dispatch:
+
+jobs:
+  stitch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Stitch clips in alphabetical order
+        run: |
+          ls -1 clips/*.mp4 | sort | sed "s/^/file '/;s/$/'/" > list.txt
+          ffmpeg -f concat -safe 0 -i list.txt -c copy final-stitched-video.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-stitched-video
+          path: final-stitched-video.mp4
